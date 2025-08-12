@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>MyBillBook — Firebase Sync</title>
+<style>
+  :root{
+    --cream: #fdfced;
+    --green-dark:#2e7d32;
+    --green-light:#9fc490;
+  }
+  body{font-family:Arial,Helvetica,sans-serif;margin:0;background:var(--cream);color:#213;}
+  header{background:var(--green-dark);color:#fff;padding:14px 12px;text-align:center;font-size:20px}
+  nav{display:flex;gap:6px;background:#e6f5e6;padding:8px;flex-wrap:wrap;justify-content:center}
+  nav button{background:var(--green-light);border:none;padding:8px 14px;border-radius:6px;cursor:pointer}
+  nav button.active{background:var(--green-dark);color:#fff}
+  .container{max-width:1100px;margin:18px auto;padding:0 12px}
+  section{display:none;padding:12px 0}
+  section.active{display:block}
+  input,select,button{padding:8px;margin:6px 6px 6px 0;border-radius:6px;border:1px solid #cfcfcf}
+  table{width:100%;border-collapse:collapse;margin-top:12px;background:#fff}
+  th,td{border:1px solid #ddd;padding:8px;text-align:left}
+  th{background:#e8f5e9}
+  .actions button{margin-right:6px;padding:6px 8px;cursor:pointer;border-radius:4px;border:none}
+  .btn-save{background:#1976d2;color:white}
+  .btn-print{background:#00796b;color:white}
+  .btn-clear{background:#d32f2f;color:white}
+  .small{padding:6px 8px;font-size:14px}
+  .flex-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .right{float:right}
+  @media (max-width:700px){
+    th,td{display:block;padding:10px}
+    th{display:none}
+    td:before{display:block;font-weight:bold;margin-bottom:6px}
+  }
+  /* Print styling: show only printArea */
+  @media print{
+    body *{visibility:hidden}
+    #printArea, #printArea *{visibility:visible}
+    #printArea{position:static;left:0;top:0;width:100%;padding:0;margin:0}
+  }
+  .muted{color:#666;font-size:13px}
+  .inline{display:inline-block}
+</style>
+</head>
+<body>
+
+<header>MyBillBook — Final (Billing • Products • History)</header>
+
+<nav id="topnav">
+  <button id="tabBillingBtn" onclick="showTab('billing', this)" class="active">Billing</button>
+  <button id="tabProductsBtn" onclick="showTab('products', this)">Product Management</button>
+  <button id="tabHistoryBtn" onclick="showTab('history', this)">Billing History</button>
+</nav>
+
+<div class="container">
+
+  <!-- BILLING (older UI restored) -->
+  <section id="billing" class="active">
+    <h2>Billing</h2>
+    <div class="flex-row">
+      <input list="productsDatalist" id="billingProductInput" placeholder="Type or select product" autocomplete="off" style="min-width:260px" />
+      <datalist id="productsDatalist"></datalist>
+
+      <input id="billingQty" type="number" placeholder="Qty" min="1" style="width:110px" />
+      <input id="billingPrice" type="number" placeholder="Price" readonly style="width:120px" />
+
+      <button id="addToBillBtn" class="small" onclick="handleAddToBill()">Add</button>
+      <button id="saveBillBtn" class="small btn-save" onclick="handleSaveBill()">Save Bill</button>
+      <button id="printBillBtn" class="small btn-print" onclick="handlePrintBill()">Print Bill</button>
+      <button id="clearBillBtn" class="small btn-clear" onclick="handleClearBill()">Clear Bill</button>
+    </div>
+
+    <table id="billTable">
+      <thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Total</th><th>Action</th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <div style="margin-top:10px;font-weight:bold">Grand Total: ₹<span id="grandTotal">0</span></div>
+  </section>
+
+  <!-- PRODUCTS -->
+  <section id="products">
+    <h2>Product Management</h2>
+
+    <div class="flex-row">
+      <input id="prodName" placeholder="Product name" style="min-width:200px" />
+      <input id="prodStockIn" type="number" placeholder="Stock In" style="width:140px" />
+      <input id="prodStockOut" type="number" placeholder="Stock Out" style="width:140px" />
+      <input id="prodPrice" type="number" placeholder="Price (₹)" style="width:140px" />
+      <button id="prodSaveBtn" class="small" onclick="saveProduct()">Add Product</button>
+      <button id="prodCancelBtn" class="small" onclick="resetProductForm()" style="display:none">Cancel</button>
+    </div>
+
+    <table id="productsTable">
+      <thead><tr>
+        <th>Product name</th><th>Stock In</th><th>Stock Out</th><th>Total left</th><th>Price (₹)</th><th>Actions</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="muted" style="margin-top:8px">Tip: Use Edit to populate the form, then Update. Stock left = Stock In − Stock Out.</div>
+  </section>
+
+  <!-- HISTORY -->
+  <section id="history">
+    <h2>Billing History</h2>
+
+    <div class="flex-row" style="align-items:center">
+      <label class="inline">From: <input id="historyFrom" type="date" /></label>
+      <label class="inline">To: <input id="historyTo" type="date" /></label>
+      <button class="small" onclick="filterHistory()">Filter</button>
+      <button class="small btn-clear" onclick="clearHistoryRange()">Clear History (range)</button>
+      <button class="small" onclick="renderHistory()">Show All</button>
+    </div>
+
+    <table id="historyTable">
+      <thead><tr><th>Date</th><th>Items</th><th>Total</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+</div>
+
+<!-- Print area (only visible in print) -->
+<div id="printArea" style="display:none;padding:20px">
+  <div style="text-align:left">
+    <img src="hor logo.png" alt="Logo" style="height:60px;margin-bottom:6px" onerror="this.style.display='none'">
+  </div>
+  <h2 style="text-align:center">Surya Dairy</h2>
+  <div id="printDate" style="text-align:center;margin-bottom:8px"></div>
+  <table id="printTable" style="width:100%;border-collapse:collapse;margin-top:6px" border="1">
+    <thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <h3 style="text-align:right;margin-top:8px">Total: ₹<span id="printTotal">0</span></h3>
+  <div style="text-align:center;margin-top:16px;font-style:italic">Thank you for choosing Surya Dairy! Pay via UPI: <strong>byshivam@okhdfcbank</strong></div>
+</div>
+
+<!-- Firebase compat SDKs (simple browser usage) -->
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+
+<script>
+/* ===== FIREBASE CONFIG (your config supplied earlier) ===== */
+const firebaseConfig = {
+  apiKey: "AIzaSyCticzwjJUnCXSOA3txh-rB_7HM1RvLYh8",
+  authDomain: "billing-sd.firebaseapp.com",
+  projectId: "billing-sd",
+  storageBucket: "billing-sd.firebasestorage.app",
+  messagingSenderId: "546888454063",
+  appId: "1:546888454063:web:5c5f5e67ffd0f8afbea95a",
+  measurementId: "G-7MEDV8135G"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const fbField = firebase.firestore.FieldValue;
+
+/* ===== Helpers ===== */
+const $ = id => document.getElementById(id);
+const qs = sel => document.querySelector(sel);
+const qsa = sel => document.querySelectorAll(sel);
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+
+/* ===== State ===== */
+let editingId = null;           // product doc id when editing
+let billItems = [];             // current bill items
+let productsByName = {};        // map name-> {id, price}
+
+/* ===== Init: listen to Firestore collections ===== */
+function init(){
+  // Products realtime listener
+  db.collection('products').onSnapshot(snapshot => {
+    // Rebuild products table and datalist
+    const tbody = qs('#productsTable tbody');
+    tbody.innerHTML = '';
+    productsByName = {};
+    const dl = $('productsDatalist');
+    dl.innerHTML = '';
+    snapshot.forEach(doc => {
+      const p = doc.data();
+      const id = doc.id;
+      const totalLeft = (p.stockIn || 0) - (p.stockOut || 0);
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${escapeHtml(p.name)}</td>
+        <td>${p.stockIn || 0}</td>
+        <td>${p.stockOut || 0}</td>
+        <td>${totalLeft}</td>
+        <td>₹${p.price || 0}</td>
+        <td class="actions">
+          <button onclick="startEditProduct('${id}')">Edit</button>
+          <button style="background:#d32f2f;color:#fff" onclick="deleteProduct('${id}')">Delete</button>
+        </td>`;
+      tbody.appendChild(tr);
+
+      // datalist entry and maps (last write wins if duplicate names)
+      const opt = document.createElement('option');
+      opt.value = p.name;
+      dl.appendChild(opt);
+      productsByName[p.name] = { id, price: p.price };
+    });
+    renderBill(); // update bill totals/prices if needed
+  });
+
+  // History snapshot listener (keep latest list)
+  db.collection('history').orderBy('date','desc').onSnapshot(snapshot => {
+    const list = [];
+    snapshot.forEach(doc => list.push({ id: doc.id, ...doc.data() }));
+    renderHistory(list);
+  });
+
+  attachKeys();
+  updatePrintDate();
+}
+
+/* ===== Products CRUD ===== */
+function saveProduct(){
+  const name = $('prodName').value.trim();
+  const stockInVal = parseInt($('prodStockIn').value) || 0;
+  const stockOutVal = parseInt($('prodStockOut').value) || 0;
+  const priceVal = parseFloat($('prodPrice').value) || 0;
+  if(!name || !priceVal){ alert('Enter product name and price'); return; }
+  if(stockOutVal > stockInVal && !confirm('Stock Out > Stock In. Proceed?')) return;
+
+  const data = { name, stockIn: stockInVal, stockOut: stockOutVal, price: priceVal };
+
+  if(editingId){
+    db.collection('products').doc(editingId).update(data)
+    .then(()=> { editingId = null; $('prodSaveBtn').textContent = 'Add Product'; $('prodCancelBtn').style.display='none'; resetProductForm(); })
+    .catch(e=>alert('Update failed: '+e.message));
+  } else {
+    db.collection('products').add(data)
+    .then(()=> resetProductForm())
+    .catch(e=>alert('Add failed: '+e.message));
+  }
+}
+
+function startEditProduct(docId){
+  // load doc and fill form
+  db.collection('products').doc(docId).get().then(d=>{
+    if(!d.exists) return alert('Product not found');
+    const p = d.data();
+    editingId = docId;
+    $('prodName').value = p.name || '';
+    $('prodStockIn').value = p.stockIn || 0;
+    $('prodStockOut').value = p.stockOut || 0;
+    $('prodPrice').value = p.price || 0;
+    $('prodSaveBtn').textContent = 'Update Product';
+    $('prodCancelBtn').style.display = 'inline-block';
+    showTab('products', qsa('nav button')[1]);
+  });
+}
+
+function resetProductForm(){
+  editingId = null;
+  $('prodName').value=''; $('prodStockIn').value=''; $('prodStockOut').value=''; $('prodPrice').value='';
+  $('prodSaveBtn').textContent = 'Add Product';
+  $('prodCancelBtn').style.display = 'none';
+}
+
+function deleteProduct(docId){
+  if(!confirm('Delete this product?')) return;
+  db.collection('products').doc(docId).delete().catch(e=>alert('Delete failed: '+e.message));
+}
+
+/* ===== Billing (add/remove/save/print/clear) ===== */
+
+function setPrice(){
+  const name = $('billingProductInput').value.trim();
+  if(!name) { $('billingPrice').value=''; return; }
+  const p = productsByName[name];
+  $('billingPrice').value = p ? p.price : '';
+}
+
+function handleAddToBill(){ addToBill(); }
+
+function addToBill(){
+  const name = $('billingProductInput').value.trim();
+  const qty = parseInt($('billingQty').value) || 0;
+  if(!name || qty<=0) { alert('Select product and qty'); return; }
+  const p = productsByName[name];
+  if(!p){ alert('Product not found'); return; }
+  const docRef = db.collection('products').doc(p.id);
+
+  // transaction: ensure enough stock and increment stockOut
+  db.runTransaction(async tx => {
+    const doc = await tx.get(docRef);
+    if(!doc.exists) throw "Product vanished";
+    const data = doc.data();
+    const available = (data.stockIn || 0) - (data.stockOut || 0);
+    if(qty > available) throw "Insufficient stock";
+    tx.update(docRef, { stockOut: fbIncrement(qty) });
+  }).then(()=>{
+    // add to local bill items
+    billItems.push({ name, qty, price: p.price, total: qty * p.price, prodId: p.id });
+    renderBill();
+    $('billingProductInput').value=''; $('billingQty').value='1'; $('billingPrice').value='';
+  }).catch(err=>{
+    if(typeof err === 'string') alert(err); else alert('Transaction failed: '+err.message);
+  });
+}
+
+function removeBillItem(index){
+  const item = billItems[index];
+  if(!item) return;
+  // revert stockOut in Firestore
+  const docRef = db.collection('products').doc(item.prodId);
+  db.runTransaction(async tx=>{
+    const doc = await tx.get(docRef);
+    if(!doc.exists) return;
+    const data = doc.data();
+    const newStockOut = Math.max(0, (data.stockOut||0) - item.qty);
+    tx.update(docRef, { stockOut: newStockOut });
+  }).then(()=>{
+    billItems.splice(index,1);
+    renderBill();
+  }).catch(e=>{
+    // even if revert failed, remove locally and warn
+    billItems.splice(index,1);
+    renderBill();
+    console.warn('Revert failed', e);
+  });
+}
+
+function renderBill(){
+  const tbody = qs('#billTable tbody');
+  tbody.innerHTML = '';
+  const printTbody = qs('#printTable tbody');
+  printTbody.innerHTML = '';
+  let grand = 0;
+  billItems.forEach((it, idx)=>{
+    grand += it.total;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${escapeHtml(it.name)}</td>
+                    <td>${it.qty}</td>
+                    <td>₹${it.price}</td>
+                    <td>₹${it.total}</td>
+                    <td><button style="background:#d32f2f;color:#fff;padding:6px;border:none;border-radius:4px" onclick="removeBillItem(${idx})">Remove</button></td>`;
+    tbody.appendChild(tr);
+
+    const pr = document.createElement('tr');
+    pr.innerHTML = `<td>${escapeHtml(it.name)}</td><td>${it.qty}</td><td>₹${it.price}</td><td>₹${it.total}</td>`;
+    printTbody.appendChild(pr);
+  });
+  $('grandTotal').innerText = grand;
+  $('printTotal').innerText = grand;
+  updatePrintDate();
+}
+
+function handleSaveBill(){
+  if(billItems.length === 0){ alert('Bill is empty'); return; }
+  const date = (new Date()).toISOString().split('T')[0];
+  const total = billItems.reduce((s,i)=>s+i.total,0);
+  db.collection('history').add({ date, items: billItems, total })
+    .then(()=> { alert('Bill saved to history'); billItems = []; renderBill(); })
+    .catch(e=>alert('Save failed: '+e.message));
+}
+
+function handlePrintBill(){
+  // open print window with printArea HTML (printTable already updated)
+  const win = window.open('', '_blank', 'width=800,height=600');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Print Bill</title>
+    <style>body{font-family:Arial;padding:12px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #222;padding:8px;text-align:left}h2{text-align:center}</style>
+    </head><body>${document.querySelector('#printArea').innerHTML}</body></html>`;
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  setTimeout(()=>{ win.focus(); win.print(); }, 300);
+}
+
+function handleClearBill(){
+  if(billItems.length === 0) return;
+  if(!confirm('Clear current bill and revert stock?')) return;
+  // revert each item's stockOut on server
+  const ops = billItems.map(it=>{
+    const docRef = db.collection('products').doc(it.prodId);
+    return db.runTransaction(async tx=>{
+      const doc = await tx.get(docRef);
+      if(!doc.exists) return;
+      const data = doc.data();
+      const newStockOut = Math.max(0, (data.stockOut||0) - it.qty);
+      tx.update(docRef, { stockOut: newStockOut });
+    });
+  });
+  Promise.allSettled(ops).then(()=> {
+    billItems = [];
+    renderBill();
+    // UI products will update automatically via onSnapshot
+  }).catch(()=> {
+    billItems = [];
+    renderBill();
+  });
+}
+
+/* ===== History: render, filter, clear range ===== */
+function renderHistory(list){
+  // if list omitted, the 'history' snapshot listener will pass current list
+  // but this function expects an array; the onSnapshot listener calls it with a list
+  const tbody = qs('#historyTable tbody');
+  tbody.innerHTML = '';
+  if(!Array.isArray(list)) list = []; // safety
+  list.forEach(h => {
+    const itemsText = (h.items || []).map(i => `${i.name} x${i.qty}`).join(', ');
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${h.date}</td><td>${escapeHtml(itemsText)}</td><td>₹${h.total}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function filterHistory(){
+  const from = $('historyFrom').value;
+  const to = $('historyTo').value;
+  if(!from || !to) { alert('Select both From and To dates'); return; }
+  db.collection('history').where('date','>=',from).where('date','<=',to).orderBy('date','desc').get()
+    .then(qs=> {
+      const arr = []; qs.forEach(d=> arr.push(d.data()));
+      renderHistory(arr);
+    }).catch(e=> alert('Filter failed: '+e.message));
+}
+
+function clearHistoryRange(){
+  const from = $('historyFrom').value;
+  const to = $('historyTo').value;
+  if(!from || !to) { alert('Select both From and To dates'); return; }
+  if(!confirm(`Delete history from ${from} to ${to}? This cannot be undone.`)) return;
+  // query and delete matching docs
+  db.collection('history').where('date','>=',from).where('date','<=',to).get()
+    .then(qs=> {
+      const batch = db.batch();
+      qs.forEach(d => batch.delete(d.ref));
+      return batch.commit();
+    })
+    .then(()=> { alert('Deleted history in range'); renderHistory([]); })
+    .catch(e=> alert('Delete failed: '+e.message));
+}
+
+/* ===== Utilities ===== */
+function fbIncrement(n){ return fbField.increment(n); }
+
+function attachKeys(){
+  // Enter key shortcuts
+  $('billingProductInput').addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ e.preventDefault(); $('billingQty').focus(); }
+  });
+  $('billingQty').addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ e.preventDefault(); handleAddToBill(); }
+  });
+  $('prodPrice').addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ e.preventDefault(); saveProduct(); }
+  });
+  // price setter for datalist input change
+  $('billingProductInput').addEventListener('input', setPrice);
+}
+
+/* Print date update */
+function updatePrintDate(){ $('printDate').innerText = `Date: ${new Date().toLocaleString()}`; }
+
+/* Tab switcher */
+function showTab(tabId, btn){
+  qsa('nav button').forEach(b=>b.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+  qsa('section').forEach(s=>s.classList.remove('active'));
+  $(tabId).classList.add('active');
+}
+
+/* Start */
+init();
+
+</script>
+</body>
+</html>
